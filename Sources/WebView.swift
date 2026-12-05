@@ -140,7 +140,7 @@ struct WebView: UIViewRepresentable {
         function createDownloadButton(getUrlFn, filename, floating) {
             var btn = document.createElement('button');
             btn.type = 'button';
-            btn.className = 'distintas-video-dl-btn';
+            btn.className = 'd-video-dl-btn';
             btn.textContent = '⬇ Descargar';
             btn.setAttribute('aria-label', 'Descargar video');
             btn.style.cssText = floating
@@ -168,17 +168,17 @@ struct WebView: UIViewRepresentable {
                 return;
             }
 
-            if (video.dataset.distintasDlBound === '1') {
+            if (video.dataset.dDlBound === '1') {
                 return;
             }
-            video.dataset.distintasDlBound = '1';
+            video.dataset.dDlBound = '1';
 
             var parentStyle = getComputedStyle(parent);
             if (parentStyle.position === 'static') {
                 parent.style.position = 'relative';
             }
-            if (!parent.querySelector('.distintas-video-dl-btn')) {
-                var suggested = (document.title || 'distintas_video').replace(/[^a-zA-Z0-9_-]+/g, '_').slice(0, 40);
+            if (!parent.querySelector('.d-video-dl-btn')) {
+                var suggested = (document.title || 'd_video').replace(/[^a-zA-Z0-9_-]+/g, '_').slice(0, 40);
                 parent.appendChild(createDownloadButton(function() {
                     return getVideoSource(video);
                 }, suggested, true));
@@ -194,33 +194,33 @@ struct WebView: UIViewRepresentable {
             var links = document.querySelectorAll('a[href]');
             for (var j = 0; j < links.length; j++) {
                 var link = links[j];
-                if (link.dataset.distintasDlLinkBound === '1') continue;
+                if (link.dataset.dDlLinkBound === '1') continue;
                 var href = link.getAttribute('href') || '';
                 if (!VIDEO_REGEX.test(href)) continue;
                 if (link.querySelector('img') && link.closest('.post, .card, article')) {
                     // Avoid breaking card thumbnails if a video element exists inside; attach clean pill after link
                 }
-                link.dataset.distintasDlLinkBound = '1';
+                link.dataset.dDlLinkBound = '1';
                 var suggested = link.getAttribute('download') || link.getAttribute('title') || '';
                 var wrap = document.createElement('div');
                 wrap.style.cssText = 'display:block;margin:4px 0;';
                 wrap.appendChild(createDownloadButton(function(capturedHref) {
                     return function() { return capturedHref; };
                 }(href), suggested, false));
-                if (link.parentElement && !link.parentElement.querySelector('.distintas-video-dl-btn')) {
+                if (link.parentElement && !link.parentElement.querySelector('.d-video-dl-btn')) {
                     link.insertAdjacentElement('afterend', wrap);
                 }
             }
         }
 
-        window.__distintasEnhance = function() {
+        window.__dEnhance = function() {
             ensureViewport();
             reportTheme();
             enhanceVideosAndLinks();
         };
 
-        window.__distintasEnhance();
-        window.addEventListener('load', window.__distintasEnhance);
+        window.__dEnhance();
+        window.addEventListener('load', window.__dEnhance);
 
         document.addEventListener('loadedmetadata', function(e) {
             if (e.target && e.target.tagName === 'VIDEO') {
@@ -241,7 +241,7 @@ struct WebView: UIViewRepresentable {
                 pendingRun = true;
                 setTimeout(function() {
                     pendingRun = false;
-                    window.__distintasEnhance();
+                    window.__dEnhance();
                 }, 250);
             };
             var observer = new MutationObserver(scheduleUpdate);
@@ -309,7 +309,7 @@ struct WebView: UIViewRepresentable {
                 NotificationCenter.default.removeObserver(goBackObserver)
             }
             goBackObserver = NotificationCenter.default.addObserver(
-                forName: .distintasWebViewGoBack,
+                forName: .dWebViewGoBack,
                 object: nil,
                 queue: .main
             ) { [weak webView] _ in
@@ -384,7 +384,7 @@ struct WebView: UIViewRepresentable {
         func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
             webView.scrollView.refreshControl?.endRefreshing()
             notifyNavigationState(webView)
-            webView.evaluateJavaScript("window.__distintasEnhance && window.__distintasEnhance();")
+            webView.evaluateJavaScript("window.__dEnhance && window.__dEnhance();")
         }
 
         func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {

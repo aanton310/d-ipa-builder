@@ -1,7 +1,7 @@
 import SwiftUI
 
 @main
-struct DistintasClientApp: App {
+struct DClientApp: App {
     var body: some Scene {
         WindowGroup {
             ContentView()
@@ -110,7 +110,7 @@ struct ContentView: View {
                     HStack(spacing: 12) {
                         if canGoBack {
                             Button {
-                                NotificationCenter.default.post(name: .distintasWebViewGoBack, object: nil)
+                                NotificationCenter.default.post(name: .dWebViewGoBack, object: nil)
                             } label: {
                                 Label("Atrás", systemImage: "chevron.left")
                                     .font(.subheadline.weight(.semibold))
@@ -141,5 +141,5 @@ struct ContentView: View {
 }
 
 extension Notification.Name {
-    static let distintasWebViewGoBack = Notification.Name("distintasWebViewGoBack")
+    static let dWebViewGoBack = Notification.Name("dWebViewGoBack")
 }

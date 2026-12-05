@@ -85,7 +85,7 @@ final class VideoDownloadManager: NSObject, ObservableObject, URLSessionDownload
     }
 
     private func downloadHLSStream(url: URL, baseName: String) {
-        let cleanBase = baseName.isEmpty ? "distintas_video" : baseName
+        let cleanBase = baseName.isEmpty ? "d_video" : baseName
         let mp4Name = cleanBase + ".mp4"
         let tempMP4URL = FileManager.default.temporaryDirectory
             .appendingPathComponent(UUID().uuidString + "_" + mp4Name)
@@ -178,7 +178,7 @@ final class VideoDownloadManager: NSObject, ObservableObject, URLSessionDownload
             let inferredExt = Self.extensionFromMimeType(mimeType)
             if !inferredExt.isEmpty {
                 let stem = (filename as NSString).deletingPathExtension
-                filename = (stem.isEmpty ? "distintas_video" : stem) + "." + inferredExt
+                filename = (stem.isEmpty ? "d_video" : stem) + "." + inferredExt
             }
         }
 
@@ -280,7 +280,7 @@ final class VideoDownloadManager: NSObject, ObservableObject, URLSessionDownload
         } else {
             let prefix = conversionFailed
                 ? "No se pudo convertir WEBM; guardado en Archivos: "
-                : "Guardado en Archivos > Distintas: "
+                : "Guardado en Archivos > D: "
             showBanner(
                 message: prefix + filename,
                 isError: conversionFailed,
@@ -431,7 +431,7 @@ final class VideoDownloadManager: NSObject, ObservableObject, URLSessionDownload
 
     static func sanitizeFilename(_ raw: String?, fallbackURL: URL?) -> String {
         let fallbackRaw = fallbackURL?.lastPathComponent ?? ""
-        let fallbackName = fallbackRaw.isEmpty || fallbackRaw == "/" ? "distintas_video.mp4" : fallbackRaw
+        let fallbackName = fallbackRaw.isEmpty || fallbackRaw == "/" ? "d_video.mp4" : fallbackRaw
         let urlExt = fallbackURL?.pathExtension ?? ""
 
         let trimmed = (raw ?? "")
