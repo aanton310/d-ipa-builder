@@ -37,8 +37,8 @@ jobs:
       - name: Build Unsigned App
         run: |
           xcodebuild \
-            -project DClient.xcodeproj \
-            -scheme DClient \
+            -project Distintas.xcodeproj \
+            -scheme Distintas \
             -configuration Release \
             -sdk iphoneos \
             -destination 'generic/platform=iOS' \
@@ -50,12 +50,12 @@ jobs:
 
       - name: Verify App Bundle
         run: |
-          APP_DIR="build/Build/Products/Release-iphoneos/DClient.app"
+          APP_DIR="build/Build/Products/Release-iphoneos/Distintas.app"
           ls -la "$APP_DIR"
           ls -la "$APP_DIR/Frameworks" || true
           echo "--- Linked @rpath frameworks ---"
-          otool -L "$APP_DIR/DClient"
-          for fw in $(otool -L "$APP_DIR/DClient" | awk '/@rpath\//{print $1}' | sed 's|@rpath/||; s|/.*||' | sort -u); do
+          otool -L "$APP_DIR/Distintas"
+          for fw in $(otool -L "$APP_DIR/Distintas" | awk '/@rpath\//{print $1}' | sed 's|@rpath/||; s|/.*||' | sort -u); do
             if [ ! -d "$APP_DIR/Frameworks/$fw" ]; then
               echo "ERROR: Missing embedded framework $fw in $APP_DIR/Frameworks"
               ls -la build/Build/Products/Release-iphoneos/PackageFrameworks || true
@@ -66,14 +66,14 @@ jobs:
 
       - name: Package IPA
         run: |
-          rm -rf Payload DClient-unsigned.ipa
+          rm -rf Payload Distintas-unsigned.ipa
           mkdir -p Payload
-          cp -R build/Build/Products/Release-iphoneos/DClient.app Payload/
-          zip -r DClient-unsigned.ipa Payload
+          cp -R build/Build/Products/Release-iphoneos/Distintas.app Payload/
+          zip -r Distintas-unsigned.ipa Payload
 
       - name: Upload IPA Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: DClient-unsigned-ipa
-          path: DClient-unsigned.ipa
+          name: Distintas-unsigned-ipa
+          path: Distintas-unsigned.ipa
           if-no-files-found: error

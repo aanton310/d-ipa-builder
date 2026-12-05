@@ -280,7 +280,7 @@ final class VideoDownloadManager: NSObject, ObservableObject, URLSessionDownload
         } else {
             let prefix = conversionFailed
                 ? "No se pudo convertir WEBM; guardado en Archivos: "
-                : "Guardado en Archivos > D: "
+                : "Guardado en Archivos > Distintas: "
             showBanner(
                 message: prefix + filename,
                 isError: conversionFailed,
