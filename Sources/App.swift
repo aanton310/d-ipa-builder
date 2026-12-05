@@ -29,7 +29,7 @@ struct ContentView: View {
     }
 
     private var shouldShowFloatingControls: Bool {
-        canGoBack || canGoForward || activeVideoURL != nil
+        canGoBack || canGoForward || activeVideoURL != nil || (currentURL != nil && currentURL != homeURL)
     }
 
     var body: some View {
@@ -53,7 +53,7 @@ struct ContentView: View {
                     detectedVideoURL = videoURL
                 }
             )
-            .ignoresSafeArea()
+            .ignoresSafeArea(.container, edges: .bottom)
 
             VStack(spacing: 10) {
                 if downloadManager.isDownloading {
@@ -119,18 +119,16 @@ struct ContentView: View {
                 Spacer()
 
                 if shouldShowFloatingControls {
-                    HStack(spacing: 16) {
-                        if canGoBack {
-                            Button {
-                                NotificationCenter.default.post(name: .dWebViewGoBack, object: nil)
-                            } label: {
-                                Image(systemName: "chevron.left")
-                                    .font(.body.weight(.semibold))
-                                    .frame(width: 28, height: 28)
-                            }
-                            .foregroundStyle(.white)
-                            .accessibilityLabel("Atrás")
+                    HStack(spacing: 14) {
+                        Button {
+                            NotificationCenter.default.post(name: .dWebViewGoBack, object: nil)
+                        } label: {
+                            Image(systemName: "chevron.left")
+                                .font(.body.weight(.semibold))
+                                .frame(width: 28, height: 28)
                         }
+                        .foregroundStyle(.white.opacity((canGoBack || activeVideoURL != nil) ? 1.0 : 0.45))
+                        .accessibilityLabel("Atrás")
 
                         if canGoForward {
                             Button {

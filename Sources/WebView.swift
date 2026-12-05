@@ -77,6 +77,7 @@ struct WebView: UIViewRepresentable {
     private static let pageEnhancementScript = """
     (function() {
         var VIDEO_REGEX = /\\.(webm|mp4|mov|m4v|m3u8)(\\?.*|#.*)?$/i;
+        var lastReportedVideo = null;
 
         function ensureViewport() {
             var meta = document.querySelector('meta[name="viewport"]');
@@ -86,7 +87,7 @@ struct WebView: UIViewRepresentable {
                 document.head && document.head.appendChild(meta);
             }
             if (meta && !meta.content.includes('width=device-width')) {
-                meta.content = 'width=device-width, initial-scale=1.0, maximum-scale=5.0, viewport-fit=cover';
+                meta.content = 'width=device-width, initial-scale=1.0, maximum-scale=5.0';
             }
         }
 
@@ -132,133 +133,133 @@ struct WebView: UIViewRepresentable {
             return null;
         }
 
-        function reportDetectedVideo(absUrl) {
-            if (!absUrl) return;
-            if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.videoDetected) {
-                window.webkit.messageHandlers.videoDetected.postMessage(absUrl);
-            }
-        }
-
-        function requestVideoDownload(rawUrl, suggestedName) {
-            var absUrl = resolveURL(rawUrl);
-            if (!absUrl) return;
-            if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.downloadVideo) {
-                window.webkit.messageHandlers.downloadVideo.postMessage({
-                    url: absUrl,
-                    filename: suggestedName || ''
-                });
-            }
-        }
-
-        function isolateButtonEvents(btn, onTap) {
-            var stopOnly = function(e) {
-                e.stopPropagation();
-                if (typeof e.stopImmediatePropagation === 'function') {
-                    e.stopImmediatePropagation();
-                }
-            };
-            btn.addEventListener('touchstart', stopOnly, true);
-            btn.addEventListener('pointerdown', stopOnly, true);
-            btn.addEventListener('mousedown', stopOnly, true);
-            btn.addEventListener('touchend', stopOnly, true);
-            btn.addEventListener('pointerup', stopOnly, true);
-            btn.addEventListener('click', function(e) {
-                e.preventDefault();
-                stopOnly(e);
-                onTap();
-            }, true);
-        }
-
-        function createDownloadButton(getUrlFn, filename, floating) {
-            var btn = document.createElement('button');
-            btn.type = 'button';
-            btn.className = 'd-video-dl-btn';
-            btn.textContent = '⬇ Descargar';
-            btn.setAttribute('aria-label', 'Descargar video');
-            btn.style.cssText = floating
-                ? 'position:absolute;top:10px;right:10px;z-index:9999;background:rgba(24,119,242,0.92);color:#fff;border:1px solid rgba(255,255,255,0.28);border-radius:16px;padding:6px 12px;font-size:12px;font-weight:700;line-height:1.2;cursor:pointer;backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px);box-shadow:0 2px 8px rgba(0,0,0,0.35);'
-                : 'display:inline-flex;align-items:center;gap:4px;margin:6px 0;padding:6px 12px;background:#1877f2;color:#fff;border:none;border-radius:14px;font-size:12px;font-weight:700;line-height:1.2;cursor:pointer;';
-
-            isolateButtonEvents(btn, function() {
-                var url = getUrlFn();
-                if (url) {
-                    requestVideoDownload(url, filename);
-                }
-            });
-            return btn;
-        }
-
-        function attachToVideo(video) {
-            var src = getVideoSource(video);
-            if (!src) return;
-            reportDetectedVideo(src);
-
-            var parent = video.parentElement;
-            if (!parent || parent === document.body) {
-                return;
-            }
-
-            if (video.dataset.dDlBound === '1') {
-                return;
-            }
-            video.dataset.dDlBound = '1';
-
-            var parentStyle = getComputedStyle(parent);
-            if (parentStyle.position === 'static') {
-                parent.style.position = 'relative';
-            }
-            if (!parent.querySelector('.d-video-dl-btn')) {
-                var suggested = (document.title || 'd_video').replace(/[^a-zA-Z0-9_-]+/g, '_').slice(0, 40);
-                parent.appendChild(createDownloadButton(function() {
-                    return getVideoSource(video);
-                }, suggested, true));
-            }
-        }
-
-        function enhanceVideosAndLinks() {
+        function pickBestVideoURL() {
             var videos = document.querySelectorAll('video');
+            var playingSrc = null;
+            var bestVisibleSrc = null;
+            var bestArea = 0;
+
             for (var i = 0; i < videos.length; i++) {
-                attachToVideo(videos[i]);
+                var v = videos[i];
+                var src = getVideoSource(v);
+                if (!src) continue;
+                var rect = v.getBoundingClientRect();
+                var visible = rect.width > 20 && rect.height > 20 && rect.bottom > 0 && rect.top < window.innerHeight;
+                if (!v.paused && !v.ended) {
+                    playingSrc = src;
+                    break;
+                }
+                if (visible) {
+                    var area = rect.width * rect.height;
+                    if (area >= bestArea) {
+                        bestArea = area;
+                        bestVisibleSrc = src;
+                    }
+                } else if (!bestVisibleSrc) {
+                    bestVisibleSrc = src;
+                }
+            }
+
+            if (playingSrc || bestVisibleSrc) {
+                return playingSrc || bestVisibleSrc;
             }
 
             var links = document.querySelectorAll('a[href]');
             for (var j = 0; j < links.length; j++) {
-                var link = links[j];
-                if (link.dataset.dDlLinkBound === '1') continue;
-                var href = link.getAttribute('href') || '';
-                if (!VIDEO_REGEX.test(href)) continue;
-
-                link.dataset.dDlLinkBound = '1';
-                var suggested = link.getAttribute('download') || link.getAttribute('title') || '';
-                var wrap = document.createElement('div');
-                wrap.style.cssText = 'display:block;margin:4px 0;';
-                wrap.appendChild(createDownloadButton(function(capturedHref) {
-                    return function() { return capturedHref; };
-                }(href), suggested, false));
-                if (link.parentElement && !link.parentElement.querySelector('.d-video-dl-btn')) {
-                    link.insertAdjacentElement('afterend', wrap);
+                var href = links[j].getAttribute('href') || '';
+                if (VIDEO_REGEX.test(href)) {
+                    var resolved = resolveURL(href);
+                    if (resolved) return resolved;
                 }
             }
+            return null;
         }
+
+        function scanAndReportVideo() {
+            if (!window.webkit || !window.webkit.messageHandlers || !window.webkit.messageHandlers.videoDetected) {
+                return;
+            }
+            var found = pickBestVideoURL() || '';
+            if (found !== lastReportedVideo) {
+                lastReportedVideo = found;
+                window.webkit.messageHandlers.videoDetected.postMessage(found);
+            }
+        }
+
+        window.__dCloseActiveOverlay = function() {
+            if (document.fullscreenElement && document.exitFullscreen) {
+                try { document.exitFullscreen(); return true; } catch (e) {}
+            }
+            var videos = document.querySelectorAll('video');
+            for (var i = 0; i < videos.length; i++) {
+                if (videos[i].webkitDisplayingFullscreen && videos[i].webkitExitFullscreen) {
+                    try { videos[i].webkitExitFullscreen(); return true; } catch (e) {}
+                }
+            }
+
+            var selectors = [
+                '[role="dialog"] [aria-label*="close" i]',
+                '[role="dialog"] [aria-label*="cerrar" i]',
+                '[role="dialog"] button.close',
+                '[role="dialog"] .close',
+                '.modal.show [data-dismiss="modal"]',
+                '.modal.open .close',
+                '.lightbox .close',
+                'button[aria-label="Close"]',
+                'button[aria-label="Cerrar"]'
+            ];
+            for (var s = 0; s < selectors.length; s++) {
+                var el = document.querySelector(selectors[s]);
+                if (el) {
+                    var r = el.getBoundingClientRect();
+                    if (r.width > 0 && r.height > 0) {
+                        el.click();
+                        return true;
+                    }
+                }
+            }
+
+            var activeVideo = document.querySelector('video');
+            if (activeVideo) {
+                var container = activeVideo.closest('[class*="modal" i], [class*="overlay" i], [class*="lightbox" i], [class*="viewer" i]');
+                if (container) {
+                    var closeBtn = container.querySelector('button[aria-label*="close" i], button[aria-label*="cerrar" i], [class*="close" i], [data-close]');
+                    if (closeBtn) {
+                        var cr = closeBtn.getBoundingClientRect();
+                        if (cr.width > 0 && cr.height > 0) {
+                            closeBtn.click();
+                            return true;
+                        }
+                    }
+                }
+            }
+            return false;
+        };
 
         window.__dEnhance = function() {
             ensureViewport();
             reportTheme();
-            enhanceVideosAndLinks();
+            scanAndReportVideo();
         };
 
         window.__dEnhance();
         window.addEventListener('load', window.__dEnhance);
+        window.addEventListener('popstate', window.__dEnhance);
+        window.addEventListener('hashchange', window.__dEnhance);
 
         document.addEventListener('loadedmetadata', function(e) {
             if (e.target && e.target.tagName === 'VIDEO') {
-                attachToVideo(e.target);
+                scanAndReportVideo();
             }
         }, true);
 
         document.addEventListener('play', function(e) {
             if (e.target && e.target.tagName === 'VIDEO') {
-                attachToVideo(e.target);
+                var src = getVideoSource(e.target);
+                if (src && window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.videoDetected) {
+                    lastReportedVideo = src;
+                    window.webkit.messageHandlers.videoDetected.postMessage(src);
+                }
             }
         }, true);
 
@@ -348,10 +349,8 @@ struct WebView: UIViewRepresentable {
 
             let nc = NotificationCenter.default
             navObservers.append(
-                nc.addObserver(forName: .dWebViewGoBack, object: nil, queue: .main) { [weak webView] _ in
-                    if webView?.canGoBack == true {
-                        webView?.goBack()
-                    }
+                nc.addObserver(forName: .dWebViewGoBack, object: nil, queue: .main) { [weak self] _ in
+                    self?.handleBackAction()
                 }
             )
             navObservers.append(
@@ -376,6 +375,30 @@ struct WebView: UIViewRepresentable {
                     )
                 }
             )
+        }
+
+        private func handleBackAction() {
+            guard let webView else { return }
+            let homeURL = URL(string: "https://distintas.net/")!
+            webView.evaluateJavaScript("window.__dCloseActiveOverlay ? window.__dCloseActiveOverlay() : false;") { [weak webView] result, _ in
+                let closedOverlay = (result as? Bool) == true
+                if closedOverlay {
+                    webView?.evaluateJavaScript("window.__dEnhance && window.__dEnhance();")
+                    return
+                }
+                guard let webView else { return }
+                if webView.canGoBack {
+                    webView.goBack()
+                } else {
+                    webView.evaluateJavaScript("window.history.length > 1") { histRes, _ in
+                        if (histRes as? Bool) == true {
+                            webView.evaluateJavaScript("window.history.back();")
+                        } else if webView.url != homeURL {
+                            webView.load(URLRequest(url: homeURL))
+                        }
+                    }
+                }
+            }
         }
 
         private func notifyNavigationState(_ webView: WKWebView) {
@@ -406,8 +429,8 @@ struct WebView: UIViewRepresentable {
             }
 
             if message.name == "videoDetected",
-               let urlString = message.body as? String,
-               let url = URL(string: urlString) {
+               let urlString = message.body as? String {
+                let url = urlString.isEmpty ? nil : URL(string: urlString)
                 DispatchQueue.main.async {
                     self.onVideoDetected(url)
                 }

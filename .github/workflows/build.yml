@@ -66,14 +66,14 @@ jobs:
 
       - name: Package IPA
         run: |
-          rm -rf Payload Distintas-unsigned.ipa
+          rm -rf Payload Distintas.net-unsigned.ipa
           mkdir -p Payload
           cp -R build/Build/Products/Release-iphoneos/Distintas.app Payload/
-          zip -r Distintas-unsigned.ipa Payload
+          zip -r Distintas.net-unsigned.ipa Payload
 
       - name: Upload IPA Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: Distintas-unsigned-ipa
-          path: Distintas-unsigned.ipa
+          name: Distintas.net-unsigned-ipa
+          path: Distintas.net-unsigned.ipa
           if-no-files-found: error
