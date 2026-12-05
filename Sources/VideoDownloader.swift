@@ -26,7 +26,12 @@ final class VideoDownloadManager: NSObject, ObservableObject, URLSessionDownload
     private var urlSession: URLSession?
     private let filenamesLock = NSLock()
     private var pendingFilenames: [Int: String] = [:]
+    private let ffmpegQueue = DispatchQueue(label: "com.custom.wrapper.distintas.ffmpeg", qos: .userInitiated)
+    private var activeURL: URL?
     private var dismissWorkItem: DispatchWorkItem?
+
+    private static let mobileUserAgent =
+        "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1"
 
     override init() {
         super.init()
@@ -35,52 +40,52 @@ final class VideoDownloadManager: NSObject, ObservableObject, URLSessionDownload
     }
 
     func download(url: URL, suggestedFilename: String? = nil, cookieStore: WKHTTPCookieStore? = nil) {
-        let resolvedName = Self.sanitizeFilename(
-            suggestedFilename,
-            fallbackURL: url
-        )
-
-        if url.pathExtension.lowercased() == "m3u8" {
-            downloadHLSStream(url: url, baseName: (resolvedName as NSString).deletingPathExtension)
-            return
-        }
-
         DispatchQueue.main.async {
+            if self.isDownloading && self.activeURL == url {
+                return
+            }
+
+            let resolvedName = Self.sanitizeFilename(
+                suggestedFilename,
+                fallbackURL: url
+            )
+
             self.dismissWorkItem?.cancel()
+            self.activeURL = url
             self.isDownloading = true
             self.isConverting = false
             self.progress = 0
             self.activeFileName = resolvedName
             self.statusBanner = nil
-        }
 
-        let startTask: ([HTTPCookie]) -> Void = { [weak self] cookies in
-            guard let self, let session = self.urlSession else { return }
-            var request = URLRequest(url: url)
-            request.setValue("https://distintas.net/", forHTTPHeaderField: "Referer")
-            request.setValue(
-                "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1",
-                forHTTPHeaderField: "User-Agent"
-            )
-            if !cookies.isEmpty {
-                let headers = HTTPCookie.requestHeaderFields(with: cookies)
-                for (key, value) in headers {
-                    request.setValue(value, forHTTPHeaderField: key)
-                }
+            if url.pathExtension.lowercased() == "m3u8" {
+                self.downloadHLSStream(url: url, baseName: (resolvedName as NSString).deletingPathExtension)
+                return
             }
-            let task = session.downloadTask(with: request)
-            self.setPendingFilename(resolvedName, for: task.taskIdentifier)
-            task.resume()
-        }
 
-        if let cookieStore {
-            DispatchQueue.main.async {
+            let startTask: ([HTTPCookie]) -> Void = { [weak self] cookies in
+                guard let self, let session = self.urlSession else { return }
+                var request = URLRequest(url: url)
+                request.setValue("https://distintas.net/", forHTTPHeaderField: "Referer")
+                request.setValue(Self.mobileUserAgent, forHTTPHeaderField: "User-Agent")
+                if !cookies.isEmpty {
+                    let headers = HTTPCookie.requestHeaderFields(with: cookies)
+                    for (key, value) in headers {
+                        request.setValue(value, forHTTPHeaderField: key)
+                    }
+                }
+                let task = session.downloadTask(with: request)
+                self.setPendingFilename(resolvedName, for: task.taskIdentifier)
+                task.resume()
+            }
+
+            if let cookieStore {
                 cookieStore.getAllCookies { cookies in
                     startTask(cookies)
                 }
+            } else {
+                startTask([])
             }
-        } else {
-            startTask([])
         }
     }
 
@@ -91,18 +96,18 @@ final class VideoDownloadManager: NSObject, ObservableObject, URLSessionDownload
             .appendingPathComponent(UUID().uuidString + "_" + mp4Name)
 
         DispatchQueue.main.async {
-            self.dismissWorkItem?.cancel()
             self.isDownloading = true
             self.isConverting = true
             self.progress = 0
             self.activeFileName = mp4Name
-            self.statusBanner = nil
         }
 
-        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+        ffmpegQueue.async { [weak self] in
             guard let self else { return }
+            let headerArg = "Referer: https://distintas.net/\r\nUser-Agent: \(Self.mobileUserAgent)\r\n"
             let remuxArgs = [
                 "-y",
+                "-headers", headerArg,
                 "-i", url.absoluteString,
                 "-c", "copy",
                 "-bsf:a", "aac_adtstoasc",
@@ -118,6 +123,7 @@ final class VideoDownloadManager: NSObject, ObservableObject, URLSessionDownload
                 try? FileManager.default.removeItem(at: tempMP4URL)
                 let transcodeArgs = [
                     "-y",
+                    "-headers", headerArg,
                     "-i", url.absoluteString,
                     "-vf", "scale=trunc(iw/2)*2:trunc(ih/2)*2",
                     "-c:v", "h264_videotoolbox",
@@ -227,7 +233,7 @@ final class VideoDownloadManager: NSObject, ObservableObject, URLSessionDownload
             self.activeFileName = mp4Name
         }
 
-        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+        ffmpegQueue.async { [weak self] in
             guard let self else { return }
             let args = [
                 "-y",
@@ -279,16 +285,13 @@ final class VideoDownloadManager: NSObject, ObservableObject, URLSessionDownload
             saveVideoToPhotosLibrary(fileURL: savedURL, displayName: filename)
         } else {
             let prefix = conversionFailed
-                ? "No se pudo convertir WEBM; guardado en Archivos: "
+                ? "No se pudo convertir; guardado en Archivos: "
                 : "Guardado en Archivos > Distintas: "
             showBanner(
                 message: prefix + filename,
                 isError: conversionFailed,
                 savedFileURL: savedURL
             )
-            DispatchQueue.main.async {
-                self.presentShareSheet(for: savedURL)
-            }
         }
     }
 
@@ -300,29 +303,38 @@ final class VideoDownloadManager: NSObject, ObservableObject, URLSessionDownload
     }
 
     func presentShareSheet(for fileURL: URL) {
-        let keyWindow = UIApplication.shared.connectedScenes
-            .compactMap { $0 as? UIWindowScene }
-            .flatMap(\.windows)
-            .first(where: \.isKeyWindow)
-        guard var topController = keyWindow?.rootViewController else {
-            return
-        }
-        while let presented = topController.presentedViewController {
-            topController = presented
-        }
+        DispatchQueue.main.async {
+            guard FileManager.default.fileExists(atPath: fileURL.path) else { return }
+            let keyWindow = UIApplication.shared.connectedScenes
+                .compactMap { $0 as? UIWindowScene }
+                .flatMap(\.windows)
+                .first(where: \.isKeyWindow)
+            guard var topController = keyWindow?.rootViewController else {
+                return
+            }
+            while let presented = topController.presentedViewController {
+                topController = presented
+            }
+            guard topController.view.window != nil,
+                  !topController.isBeingPresented,
+                  !topController.isBeingDismissed,
+                  !(topController is UIActivityViewController) else {
+                return
+            }
 
-        let activityVC = UIActivityViewController(activityItems: [fileURL], applicationActivities: nil)
-        if let popover = activityVC.popoverPresentationController {
-            popover.sourceView = topController.view
-            popover.sourceRect = CGRect(
-                x: topController.view.bounds.midX,
-                y: topController.view.bounds.maxY - 60,
-                width: 0,
-                height: 0
-            )
-            popover.permittedArrowDirections = []
+            let activityVC = UIActivityViewController(activityItems: [fileURL], applicationActivities: nil)
+            if let popover = activityVC.popoverPresentationController {
+                popover.sourceView = topController.view
+                popover.sourceRect = CGRect(
+                    x: topController.view.bounds.midX,
+                    y: topController.view.bounds.maxY - 60,
+                    width: 0,
+                    height: 0
+                )
+                popover.permittedArrowDirections = []
+            }
+            topController.present(activityVC, animated: true)
         }
-        topController.present(activityVC, animated: true)
     }
 
     private func saveVideoToPhotosLibrary(fileURL: URL, displayName: String) {
@@ -343,9 +355,6 @@ final class VideoDownloadManager: NSObject, ObservableObject, URLSessionDownload
                         isError: false,
                         savedFileURL: fileURL
                     )
-                    DispatchQueue.main.async {
-                        self?.presentShareSheet(for: fileURL)
-                    }
                 }
             }
         }
@@ -360,9 +369,6 @@ final class VideoDownloadManager: NSObject, ObservableObject, URLSessionDownload
                     isError: true,
                     savedFileURL: fileURL
                 )
-                DispatchQueue.main.async {
-                    self?.presentShareSheet(for: fileURL)
-                }
             }
         }
     }
@@ -390,6 +396,7 @@ final class VideoDownloadManager: NSObject, ObservableObject, URLSessionDownload
 
     private func showBanner(message: String, isError: Bool, savedFileURL: URL?) {
         DispatchQueue.main.async {
+            self.activeURL = nil
             self.isDownloading = false
             self.isConverting = false
             self.progress = 0
@@ -405,7 +412,7 @@ final class VideoDownloadManager: NSObject, ObservableObject, URLSessionDownload
                 self?.statusBanner = nil
             }
             self.dismissWorkItem = item
-            DispatchQueue.main.asyncAfter(deadline: .now() + 6.0, execute: item)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 7.0, execute: item)
         }
     }
 

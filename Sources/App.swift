@@ -18,10 +18,18 @@ struct ContentView: View {
     @State private var isDarkTheme = true
     @State private var currentURL: URL?
     @State private var canGoBack = false
+    @State private var canGoForward = false
+    @State private var detectedVideoURL: URL?
 
-    private var isViewingDirectVideo: Bool {
-        guard let ext = currentURL?.pathExtension.lowercased() else { return false }
-        return Self.videoExtensions.contains(ext)
+    private var activeVideoURL: URL? {
+        if let url = currentURL, Self.videoExtensions.contains(url.pathExtension.lowercased()) {
+            return url
+        }
+        return detectedVideoURL
+    }
+
+    private var shouldShowFloatingControls: Bool {
+        canGoBack || canGoForward || activeVideoURL != nil
     }
 
     var body: some View {
@@ -36,9 +44,13 @@ struct ContentView: View {
                     backgroundColor = rgbColor
                     isDarkTheme = isDark
                 },
-                onNavigationStateChange: { url, canBack in
+                onNavigationStateChange: { url, canBack, canForward in
                     currentURL = url
                     canGoBack = canBack
+                    canGoForward = canForward
+                },
+                onVideoDetected: { videoURL in
+                    detectedVideoURL = videoURL
                 }
             )
             .ignoresSafeArea()
@@ -106,31 +118,64 @@ struct ContentView: View {
 
                 Spacer()
 
-                if isViewingDirectVideo, let videoURL = currentURL {
-                    HStack(spacing: 12) {
+                if shouldShowFloatingControls {
+                    HStack(spacing: 16) {
                         if canGoBack {
                             Button {
                                 NotificationCenter.default.post(name: .dWebViewGoBack, object: nil)
                             } label: {
-                                Label("Atrás", systemImage: "chevron.left")
-                                    .font(.subheadline.weight(.semibold))
+                                Image(systemName: "chevron.left")
+                                    .font(.body.weight(.semibold))
+                                    .frame(width: 28, height: 28)
                             }
                             .foregroundStyle(.white)
+                            .accessibilityLabel("Atrás")
+                        }
+
+                        if canGoForward {
+                            Button {
+                                NotificationCenter.default.post(name: .dWebViewGoForward, object: nil)
+                            } label: {
+                                Image(systemName: "chevron.right")
+                                    .font(.body.weight(.semibold))
+                                    .frame(width: 28, height: 28)
+                            }
+                            .foregroundStyle(.white)
+                            .accessibilityLabel("Adelante")
                         }
 
                         Button {
-                            downloadManager.download(url: videoURL)
+                            NotificationCenter.default.post(name: .dWebViewReload, object: nil)
                         } label: {
-                            Label("Descargar video", systemImage: "arrow.down.circle.fill")
+                            Image(systemName: "arrow.clockwise")
                                 .font(.subheadline.weight(.semibold))
+                                .frame(width: 28, height: 28)
                         }
-                        .foregroundStyle(.white)
+                        .foregroundStyle(.white.opacity(0.9))
+                        .accessibilityLabel("Recargar")
+
+                        if let videoURL = activeVideoURL {
+                            Button {
+                                NotificationCenter.default.post(name: .dWebViewDownloadURL, object: videoURL)
+                            } label: {
+                                Label("Descargar", systemImage: "arrow.down.circle.fill")
+                                    .font(.subheadline.weight(.semibold))
+                                    .padding(.horizontal, 10)
+                                    .padding(.vertical, 5)
+                                    .background(
+                                        Color(red: 24.0 / 255.0, green: 119.0 / 255.0, blue: 242.0 / 255.0),
+                                        in: Capsule()
+                                    )
+                            }
+                            .foregroundStyle(.white)
+                        }
                     }
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 10)
-                    .background(Color(red: 24.0 / 255.0, green: 119.0 / 255.0, blue: 242.0 / 255.0).opacity(0.95), in: Capsule())
-                    .shadow(radius: 8)
-                    .padding(.bottom, 12)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 8)
+                    .background(.ultraThinMaterial, in: Capsule())
+                    .environment(\.colorScheme, .dark)
+                    .shadow(color: .black.opacity(0.35), radius: 8, y: 2)
+                    .padding(.bottom, 8)
                 }
             }
             .padding(.top, 8)
@@ -142,4 +187,7 @@ struct ContentView: View {
 
 extension Notification.Name {
     static let dWebViewGoBack = Notification.Name("dWebViewGoBack")
+    static let dWebViewGoForward = Notification.Name("dWebViewGoForward")
+    static let dWebViewReload = Notification.Name("dWebViewReload")
+    static let dWebViewDownloadURL = Notification.Name("dWebViewDownloadURL")
 }

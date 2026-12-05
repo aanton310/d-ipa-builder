@@ -6,7 +6,8 @@ struct WebView: UIViewRepresentable {
     let url: URL
     @ObservedObject var downloadManager: VideoDownloadManager
     let onThemeChange: (Color, Bool) -> Void
-    let onNavigationStateChange: (URL?, Bool) -> Void
+    let onNavigationStateChange: (URL?, Bool, Bool) -> Void
+    let onVideoDetected: (URL?) -> Void
 
     func makeUIView(context: Context) -> WKWebView {
         let userContentController = WKUserContentController()
@@ -17,6 +18,10 @@ struct WebView: UIViewRepresentable {
         userContentController.add(
             WeakScriptMessageHandler(delegate: context.coordinator),
             name: "downloadVideo"
+        )
+        userContentController.add(
+            WeakScriptMessageHandler(delegate: context.coordinator),
+            name: "videoDetected"
         )
         userContentController.addUserScript(
             WKUserScript(
@@ -64,7 +69,8 @@ struct WebView: UIViewRepresentable {
         Coordinator(
             downloadManager: downloadManager,
             onThemeChange: onThemeChange,
-            onNavigationStateChange: onNavigationStateChange
+            onNavigationStateChange: onNavigationStateChange,
+            onVideoDetected: onVideoDetected
         )
     }
 
@@ -126,6 +132,13 @@ struct WebView: UIViewRepresentable {
             return null;
         }
 
+        function reportDetectedVideo(absUrl) {
+            if (!absUrl) return;
+            if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.videoDetected) {
+                window.webkit.messageHandlers.videoDetected.postMessage(absUrl);
+            }
+        }
+
         function requestVideoDownload(rawUrl, suggestedName) {
             var absUrl = resolveURL(rawUrl);
             if (!absUrl) return;
@@ -135,6 +148,25 @@ struct WebView: UIViewRepresentable {
                     filename: suggestedName || ''
                 });
             }
+        }
+
+        function isolateButtonEvents(btn, onTap) {
+            var stopOnly = function(e) {
+                e.stopPropagation();
+                if (typeof e.stopImmediatePropagation === 'function') {
+                    e.stopImmediatePropagation();
+                }
+            };
+            btn.addEventListener('touchstart', stopOnly, true);
+            btn.addEventListener('pointerdown', stopOnly, true);
+            btn.addEventListener('mousedown', stopOnly, true);
+            btn.addEventListener('touchend', stopOnly, true);
+            btn.addEventListener('pointerup', stopOnly, true);
+            btn.addEventListener('click', function(e) {
+                e.preventDefault();
+                stopOnly(e);
+                onTap();
+            }, true);
         }
 
         function createDownloadButton(getUrlFn, filename, floating) {
@@ -147,24 +179,22 @@ struct WebView: UIViewRepresentable {
                 ? 'position:absolute;top:10px;right:10px;z-index:9999;background:rgba(24,119,242,0.92);color:#fff;border:1px solid rgba(255,255,255,0.28);border-radius:16px;padding:6px 12px;font-size:12px;font-weight:700;line-height:1.2;cursor:pointer;backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px);box-shadow:0 2px 8px rgba(0,0,0,0.35);'
                 : 'display:inline-flex;align-items:center;gap:4px;margin:6px 0;padding:6px 12px;background:#1877f2;color:#fff;border:none;border-radius:14px;font-size:12px;font-weight:700;line-height:1.2;cursor:pointer;';
 
-            btn.addEventListener('click', function(e) {
-                e.preventDefault();
-                e.stopPropagation();
+            isolateButtonEvents(btn, function() {
                 var url = getUrlFn();
                 if (url) {
                     requestVideoDownload(url, filename);
                 }
-            }, true);
+            });
             return btn;
         }
 
         function attachToVideo(video) {
             var src = getVideoSource(video);
             if (!src) return;
-            var parent = video.parentElement;
-            if (!parent) return;
+            reportDetectedVideo(src);
 
-            if (parent === document.body) {
+            var parent = video.parentElement;
+            if (!parent || parent === document.body) {
                 return;
             }
 
@@ -197,9 +227,7 @@ struct WebView: UIViewRepresentable {
                 if (link.dataset.dDlLinkBound === '1') continue;
                 var href = link.getAttribute('href') || '';
                 if (!VIDEO_REGEX.test(href)) continue;
-                if (link.querySelector('img') && link.closest('.post, .card, article')) {
-                    // Avoid breaking card thumbnails if a video element exists inside; attach clean pill after link
-                }
+
                 link.dataset.dDlLinkBound = '1';
                 var suggested = link.getAttribute('download') || link.getAttribute('title') || '';
                 var wrap = document.createElement('div');
@@ -274,26 +302,30 @@ struct WebView: UIViewRepresentable {
         weak var webView: WKWebView?
         let downloadManager: VideoDownloadManager
         var onThemeChange: (Color, Bool) -> Void
-        var onNavigationStateChange: (URL?, Bool) -> Void
+        var onNavigationStateChange: (URL?, Bool, Bool) -> Void
+        var onVideoDetected: (URL?) -> Void
 
         private var urlObservation: NSKeyValueObservation?
         private var canGoBackObservation: NSKeyValueObservation?
-        private var goBackObserver: NSObjectProtocol?
+        private var canGoForwardObservation: NSKeyValueObservation?
+        private var navObservers: [NSObjectProtocol] = []
         private var activeDownloads: [ObjectIdentifier: (tempURL: URL, filename: String)] = [:]
 
         init(
             downloadManager: VideoDownloadManager,
             onThemeChange: @escaping (Color, Bool) -> Void,
-            onNavigationStateChange: @escaping (URL?, Bool) -> Void
+            onNavigationStateChange: @escaping (URL?, Bool, Bool) -> Void,
+            onVideoDetected: @escaping (URL?) -> Void
         ) {
             self.downloadManager = downloadManager
             self.onThemeChange = onThemeChange
             self.onNavigationStateChange = onNavigationStateChange
+            self.onVideoDetected = onVideoDetected
         }
 
         deinit {
-            if let goBackObserver {
-                NotificationCenter.default.removeObserver(goBackObserver)
+            for observer in navObservers {
+                NotificationCenter.default.removeObserver(observer)
             }
         }
 
@@ -305,23 +337,53 @@ struct WebView: UIViewRepresentable {
             canGoBackObservation = webView.observe(\.canGoBack, options: [.new]) { [weak self] view, _ in
                 self?.notifyNavigationState(view)
             }
-            if let goBackObserver {
-                NotificationCenter.default.removeObserver(goBackObserver)
+            canGoForwardObservation = webView.observe(\.canGoForward, options: [.new]) { [weak self] view, _ in
+                self?.notifyNavigationState(view)
             }
-            goBackObserver = NotificationCenter.default.addObserver(
-                forName: .dWebViewGoBack,
-                object: nil,
-                queue: .main
-            ) { [weak webView] _ in
-                webView?.goBack()
+
+            for observer in navObservers {
+                NotificationCenter.default.removeObserver(observer)
             }
+            navObservers.removeAll()
+
+            let nc = NotificationCenter.default
+            navObservers.append(
+                nc.addObserver(forName: .dWebViewGoBack, object: nil, queue: .main) { [weak webView] _ in
+                    if webView?.canGoBack == true {
+                        webView?.goBack()
+                    }
+                }
+            )
+            navObservers.append(
+                nc.addObserver(forName: .dWebViewGoForward, object: nil, queue: .main) { [weak webView] _ in
+                    if webView?.canGoForward == true {
+                        webView?.goForward()
+                    }
+                }
+            )
+            navObservers.append(
+                nc.addObserver(forName: .dWebViewReload, object: nil, queue: .main) { [weak webView] _ in
+                    webView?.reload()
+                }
+            )
+            navObservers.append(
+                nc.addObserver(forName: .dWebViewDownloadURL, object: nil, queue: .main) { [weak self] note in
+                    guard let self, let url = note.object as? URL else { return }
+                    self.downloadManager.download(
+                        url: url,
+                        suggestedFilename: nil,
+                        cookieStore: self.webView?.configuration.websiteDataStore.httpCookieStore
+                    )
+                }
+            )
         }
 
         private func notifyNavigationState(_ webView: WKWebView) {
             let currentURL = webView.url
             let canGoBack = webView.canGoBack
+            let canGoForward = webView.canGoForward
             DispatchQueue.main.async {
-                self.onNavigationStateChange(currentURL, canGoBack)
+                self.onNavigationStateChange(currentURL, canGoBack, canGoForward)
             }
         }
 
@@ -339,6 +401,15 @@ struct WebView: UIViewRepresentable {
                 }
                 DispatchQueue.main.async {
                     self.onThemeChange(color, isDark)
+                }
+                return
+            }
+
+            if message.name == "videoDetected",
+               let urlString = message.body as? String,
+               let url = URL(string: urlString) {
+                DispatchQueue.main.async {
+                    self.onVideoDetected(url)
                 }
                 return
             }
@@ -381,6 +452,13 @@ struct WebView: UIViewRepresentable {
             return (Color(red: r, green: g, blue: b), luminance < 0.5)
         }
 
+        func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+            DispatchQueue.main.async {
+                self.onVideoDetected(nil)
+            }
+            notifyNavigationState(webView)
+        }
+
         func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
             webView.scrollView.refreshControl?.endRefreshing()
             notifyNavigationState(webView)
@@ -389,10 +467,16 @@ struct WebView: UIViewRepresentable {
 
         func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
             webView.scrollView.refreshControl?.endRefreshing()
+            notifyNavigationState(webView)
         }
 
         func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
             webView.scrollView.refreshControl?.endRefreshing()
+            notifyNavigationState(webView)
+        }
+
+        func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+            webView.reload()
         }
 
         func webView(
@@ -548,6 +632,10 @@ struct WebView: UIViewRepresentable {
             }
             while let presented = topController.presentedViewController {
                 topController = presented
+            }
+            guard !topController.isBeingDismissed else {
+                onUnavailable()
+                return
             }
             topController.present(alert, animated: true)
         }
